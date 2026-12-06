@@ -1,4 +1,4 @@
-ame: Invictus public service checks
+name: Invictus public service checks
 'on':
   workflow_dispatch:
   schedule:
