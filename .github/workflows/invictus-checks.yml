@@ -1,6 +1,14 @@
+
+
 name: Invictus public service checks
 on:
   workflow_dispatch:
+    inputs:
+      checks_only:
+        description: Run checks without deploying Pages
+        type: boolean
+        required: false
+        default: false
   schedule:
     - cron: '3-58/5 * * * *'
   push:
@@ -18,7 +26,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Restore measured history
         run: |
           mkdir out
@@ -27,11 +35,19 @@ jobs:
             git fetch --depth=1 origin refs/heads/status-data
             git show FETCH_HEAD:status.json > out/status.json
           fi
+      - name: Skip redundant fallback samples
+        id: timing
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -s out/status.json ] && node -e 'const age=Date.now()-require("./out/status.json").at; process.exit(age>=0 && age<240000 ? 0 : 1)'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Check public services
+        if: steps.timing.outputs.skip != 'true'
         run: |
           node monitor.mjs --test
           node monitor.mjs
       - name: Save published fields only
+        if: steps.timing.outputs.skip != 'true'
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -42,9 +58,10 @@ jobs:
           rev=$(git commit-tree "$(git write-tree)" "${parent[@]}" -m "Record public checks")
           git push origin "$rev:refs/heads/status-data"
       - name: Report checks needing attention
+        if: steps.timing.outputs.skip != 'true'
         run: test ! -f needs-review
   publish:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.checks_only == false))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -54,7 +71,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: mkdir site && cp index.html site/
@@ -63,3 +80,4 @@ jobs:
           path: site
       - id: deployment
         uses: actions/deploy-pages@v4
+
