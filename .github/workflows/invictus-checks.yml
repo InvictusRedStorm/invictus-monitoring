@@ -1,4 +1,4 @@
-name: Invictus public service checks
+ame: Invictus public service checks
 'on':
   workflow_dispatch:
   schedule:
@@ -33,7 +33,9 @@ jobs:
            const selected=data.components.filter(c=>filter.test(c.name));
            assert.ok(selected.length && selected.every(c=>c.status));
            const issues=selected.filter(c=>c.status!=='operational').map(c=>[c.name,c.status]);
-           return {state:issues.length||data.incidents.length?'REVIEW':'OK',issues,
+           const linked=data.incidents.filter(i=>i.components?.some(c=>selected.some(x=>x.id && x.id===c.id)));
+           return {state:issues.length||linked.length?'REVIEW':data.incidents.length?'ADVISORY':'OK',issues,
+           linked:linked.map(i=>i.name),
            providerIncidents:data.incidents.map(i=>[i.name,i.status]),maintenance:data.scheduled_maintenances.map(i=>[i.name,i.scheduled_for])};
           }
           function record(values,pattern){
@@ -44,6 +46,11 @@ jobs:
            const sample={components:[{name:'Domain Manager',status:'operational'}],incidents:[],scheduled_maintenances:[]};
            assert.equal(vendor(sample,/Domain/).state,'OK');
            sample.components[0].status='partial_outage';
+           assert.equal(vendor(sample,/Domain/).state,'REVIEW');
+           sample.components[0]={name:'Domain Manager',id:'a',status:'operational'};
+           sample.incidents=[{name:'Other service',components:[{id:'b'}]}];
+           assert.equal(vendor(sample,/Domain/).state,'ADVISORY');
+           sample.incidents[0].components=[{id:'a'}];
            assert.equal(vendor(sample,/Domain/).state,'REVIEW');
            assert.throws(()=>vendor(sample,/Other/));
            assert.throws(()=>vendor({},/./));
@@ -84,8 +91,12 @@ jobs:
 
           console.table(results.map(({name,state,days,http,detail})=>({name,state,value:days??http??detail??''})));
 
-          const attention=results.filter(r=>!['PRESENT','REACHABLE','REDIRECT','OK'].includes(r.state));
-          console.log('Checks requiring review:',attention.length);
+          for(const r of results.filter(x=>x.issues)){
+           console.log('Provider details '+JSON.stringify(r).replaceAll('##[','## ['));
+           if(r.state!=='OK')console.log('::warning::'+r.name+' '+r.state+' - see provider details. Invictus impact unconfirmed.');
+          }
+          const attention=results.filter(r=>!['PRESENT','REACHABLE','REDIRECT','OK','ADVISORY'].includes(r.state) && !(r.issues && r.state==='REVIEW'));
+          console.log('Checks failing this run:',attention.length);
           if(attention.length) process.exitCode=1;
           NODE
           node check.mjs --test
